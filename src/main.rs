@@ -1,14 +1,87 @@
+use std::collections::HashMap;
+use std::error::Error;
 use std::path::Path;
 use std::{env, io};
 
+use futures::future::join_all;
 use provider::provider_client::ProviderClient;
 use provider::QueryRequest;
+use thiserror::Error;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
-use tonic::transport::Endpoint;
+use tokio::time::Instant;
+use tonic::transport::Channel;
+
+use crate::provider::Entry;
+
 
 pub mod provider {
     tonic::include_proto!("provider");
+}
+
+struct Ranker {
+    providers: HashMap<String, ProviderClient<Channel>>,
+}
+
+#[derive(Debug, Error)]
+enum QueryError {
+    #[error("Failed to connect: {0}")]
+    Connect(#[from] tonic::transport::Error),
+    #[error("Failed to query: {0}")]
+    Query(#[from] tonic::Status),
+}
+
+impl Ranker {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let rt_dir = env::var("XDG_RUNTIME_DIR")?;
+        let provider_prefix = "ranker_provider_";
+
+        let mut dir = tokio::fs::read_dir(&rt_dir).await?;
+        let mut providers = HashMap::new();
+
+        while let Some(entry) = dir.next_entry().await? {
+            let fname = entry.file_name();
+            let fname = fname.to_string_lossy();
+            if let Some(pname) = fname.strip_prefix(provider_prefix) {
+                let path = entry.path();
+                let addr = format!("unix://{}", path.to_str().unwrap());
+
+                if let Ok(p) = ProviderClient::connect(addr).await {
+                    providers.insert(pname.into(), p);
+                }
+            }
+        }
+
+        Ok(Ranker {
+            providers
+        })
+    }
+
+    fn list_providers(&self) -> impl Iterator<Item = &String> {
+        self.providers.keys()
+    }
+
+    async fn query(&self, providers: impl IntoIterator<Item = &str>, query: &str) -> Result<Vec<Entry>, Box<dyn Error>> {
+        let query_futs = providers.into_iter()
+            .filter_map(|p| self.providers.get(p))
+            .map(|client| {
+                async move {
+                    let response = client.clone().query(QueryRequest {
+                        query: query.into(),
+                        cookie: None,
+                    }).await?.into_inner();
+                    Ok::<_, QueryError>(response.entries)
+                }
+            });
+
+        let responses = join_all(query_futs).await
+            .into_iter()
+            .filter_map(Result::ok)
+            .flatten()
+            .collect::<Vec<_>>();
+
+        Ok(responses)
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -34,22 +107,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let dir = env::var("XDG_RUNTIME_DIR")?;
-    let path = Path::new(&dir).join("ranker_provider_test.sock");
-    let addr = format!("unix://{}", path.to_str().unwrap());
+    let ranker = Ranker::new().await?;
 
-
-    let mut client = ProviderClient::connect(addr).await?;
+    let providers = ranker.list_providers().collect::<Vec<_>>();
 
     while let Some(line) = rx.recv().await {
-        let request = tonic::Request::new(QueryRequest {
-            query: line,
-            cookie: "".into()
-        });
-
-        let response = client.query(request).await?;
-
-        println!("RESPONSE={:?}", response);
+        let time = Instant::now();
+        let count = 50;
+        for _ in 0..count {
+            _ = ranker.query(providers.iter().map(|x| x.as_str()), &line).await;
+        }
+        println!("{:?}", time.elapsed() / count)
     }
 
     Ok(())
