@@ -1,0 +1,15 @@
+syntax = "proto3";
+package provider;
+
+service Provider {
+  rpc Query (QueryRequest) returns (QueryResponse);
+}
+
+message QueryRequest {
+  string query = 1;
+  string cookie = 2;
+}
+
+message QueryResponse {
+  string query = 1;
+}
