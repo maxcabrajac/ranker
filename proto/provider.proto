@@ -53,6 +53,43 @@ message Decoration {
   optional string icon = 2;
 }
 
+// Meta
+
+service Meta {
+  rpc Query (MetaQueryRequest) returns (MetaQueryResponse);
+  rpc Call (MetaCallRequest) returns (Nothing);
+}
+
+message MetaEntry {
+  string title = 1;
+  // calculated
+  int64 score = 2;
+  repeated Action actions = 3;
+  optional Decoration decoration = 4;
+
+  // added
+  string provider = 10;
+}
+
+message MetaQueryRequest {
+  string query = 1;
+  optional string cookie = 2;
+
+  // added
+  repeated string providers = 10;
+  int64 limit = 11;
+}
+
+message MetaQueryResponse {
+  repeated MetaEntry entries = 1;
+}
+
+message MetaCallRequest {
+  string cookie = 1;
+
+  // added
+  string provider = 5;
+}
 // Util
 
 message Nothing {}

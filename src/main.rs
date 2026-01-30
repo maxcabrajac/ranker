@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::error::Error;
-use std::path::Path;
 use std::{env, io};
 
 use futures::future::join_all;
@@ -12,7 +11,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tonic::transport::Channel;
 
-use crate::provider::Entry;
+use crate::provider::{Entry, MetaEntry};
 
 
 pub mod provider {
@@ -29,6 +28,21 @@ enum QueryError {
     Connect(#[from] tonic::transport::Error),
     #[error("Failed to query: {0}")]
     Query(#[from] tonic::Status),
+}
+
+struct WithProviderName<Name: Into<String>, T>(Name, T);
+
+impl<Name: Into<String>> From<WithProviderName<Name, Entry>> for MetaEntry {
+    fn from(WithProviderName(name, e): WithProviderName<Name, provider::Entry>) -> Self {
+        Self {
+            title: e.title,
+            // TODO: calc score
+            score: 1,
+            actions: e.actions,
+            decoration: e.decoration,
+            provider: name.into(),
+        }
+    }
 }
 
 impl Ranker {
@@ -61,16 +75,22 @@ impl Ranker {
         self.providers.keys()
     }
 
-    async fn query(&self, providers: impl IntoIterator<Item = &str>, query: &str) -> Result<Vec<Entry>, Box<dyn Error>> {
+    async fn query(&self, providers: impl IntoIterator<Item = &str>, query: &str) -> Result<Vec<MetaEntry>, Box<dyn Error>> {
         let query_futs = providers.into_iter()
-            .filter_map(|p| self.providers.get(p))
-            .map(|client| {
+            .filter_map(|p| self.providers.get(p).map(|c| (p, c)))
+            .map(|(name, client)| {
                 async move {
                     let response = client.clone().query(QueryRequest {
                         query: query.into(),
                         cookie: None,
                     }).await?.into_inner();
-                    Ok::<_, QueryError>(response.entries)
+
+                    let entries: Vec<MetaEntry> = response.entries
+                        .into_iter()
+                        .map(|entry| WithProviderName(name, entry).into())
+                        .collect();
+
+                    Ok::<_, QueryError>(entries)
                 }
             });
 
