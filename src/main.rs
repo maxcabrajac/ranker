@@ -1,8 +1,15 @@
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::error::Error;
+use std::iter::once;
+use std::marker::PhantomData;
+use std::time::Duration;
 use std::{env, io};
 
+use deadpool::managed::{Manager, Pool};
 use futures::future::join_all;
+use nucleo_matcher::Matcher;
+use nucleo_matcher::pattern::{AtomKind, Normalization, Pattern};
 use provider::provider_client::ProviderClient;
 use provider::QueryRequest;
 use thiserror::Error;
@@ -11,15 +18,38 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tonic::transport::Channel;
 
-use crate::provider::{Entry, MetaEntry};
+use crate::provider::{Entry, MetaEntry, Score};
 
 
 pub mod provider {
     tonic::include_proto!("provider");
 }
 
+#[derive(Default)]
+struct SimpleManager<T> {
+    ph: PhantomData<T>
+}
+
+impl<T: Default + Send + Sync> Manager for SimpleManager<T> {
+    type Type = T;
+    type Error = Infallible;
+
+    async fn create(&self) -> Result<Self::Type, Self::Error> {
+        Ok(T::default())
+    }
+
+    async fn recycle(
+        &self,
+        _: &mut Self::Type,
+        _: &deadpool::managed::Metrics,
+    ) -> deadpool::managed::RecycleResult<Self::Error> {
+        Ok(())
+    }
+}
+
 struct Ranker {
     providers: HashMap<String, ProviderClient<Channel>>,
+    fuziers: Pool<SimpleManager<Matcher>>
 }
 
 #[derive(Debug, Error)]
@@ -66,8 +96,24 @@ impl Ranker {
             }
         }
 
+        let fuziers = Pool::builder(SimpleManager::default())
+            .max_size(5)
+            .build()?;
+
+        let weak = fuziers.weak();
+
+        // fuzier gc task
+        tokio::task::spawn(async move {
+            while let Some(upgraded) = weak.upgrade() {
+                upgraded.retain(|_, metrics| metrics.last_used() < Duration::from_mins(10));
+                drop(upgraded);
+                tokio::time::sleep(Duration::from_mins(1)).await;
+            }
+        });
+
         Ok(Ranker {
-            providers
+            providers,
+            fuziers,
         })
     }
 
@@ -85,20 +131,50 @@ impl Ranker {
                         cookie: None,
                     }).await?.into_inner();
 
-                    let entries: Vec<MetaEntry> = response.entries
-                        .into_iter()
-                        .map(|entry| WithProviderName(name, entry).into())
-                        .collect();
-
-                    Ok::<_, QueryError>(entries)
+                    Ok::<_, QueryError>((name, response.entries))
                 }
             });
 
-        let responses = join_all(query_futs).await
+        let mut fuzier = self.fuziers.get().await?;
+        let pattern = Pattern::new(
+            query,
+            nucleo_matcher::pattern::CaseMatching::Ignore,
+            Normalization::Smart,
+            AtomKind::Fuzzy,
+        );
+
+        let mut responses = join_all(query_futs).await
             .into_iter()
             .filter_map(Result::ok)
-            .flatten()
+            .flat_map(|(name, entries)| {
+                entries.into_iter().map(|e| {
+                    let params = e.score.unwrap_or_else(|| Score {
+                        weight: 1,
+                        offset: 0,
+                        use_title_as_keyword: true,
+                        keywords: vec![],
+                    });
+
+                    let title_as_keyword = once(e.title.as_str()).filter(|_| params.use_title_as_keyword);
+
+                    let keywords = params.keywords.iter()
+                        .map(|x| x.as_str())
+                        .chain(title_as_keyword);
+
+                    let base_score = pattern.match_list(keywords, &mut fuzier).into_iter().map(|(_, v)| v).max().unwrap_or(0);
+
+                    MetaEntry {
+                        title: e.title,
+                        actions: e.actions,
+                        decoration: e.decoration,
+                        provider: name.into(),
+                        score: base_score.into(),
+                    }
+                }).collect::<Vec<_>>()
+            })
             .collect::<Vec<_>>();
+
+        responses.sort_by_key(|e| e.score);
 
         Ok(responses)
     }
@@ -134,10 +210,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(line) = rx.recv().await {
         let time = Instant::now();
         let count = 50;
+        let mut response = Ok(vec![]);
         for _ in 0..count {
-            _ = ranker.query(providers.iter().map(|x| x.as_str()), &line).await;
+            response = ranker.query(providers.iter().map(|x| x.as_str()), &line).await;
         }
-        println!("{:?}", time.elapsed() / count)
+        println!("{:#?}", response);
+        println!("{:?}", ranker.fuziers.status());
+        println!("{:?}", time.elapsed() / count);
     }
 
     Ok(())
