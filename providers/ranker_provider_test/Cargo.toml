@@ -1,0 +1,10 @@
+[package]
+name = "ranker_provider_test"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tonic = "*"
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "io-std", "fs"] }
+tokio-stream = "0.1.18"
+ranker_protos = { version = "0.1.0", path = "../../ranker_protos" }

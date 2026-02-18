@@ -29,7 +29,7 @@
 
 					builder = pkgs.callPackage "${cargoNix}/default.nix" {
 						defaultCrateOverrides = pkgs.defaultCrateOverrides // {
-							ranker = _: { buildInputs = [ pkgs.protobuf ]; };
+							ranker_protos = _: { buildInputs = [ pkgs.protobuf ]; };
 						};
 					};
 

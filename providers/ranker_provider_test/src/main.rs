@@ -7,13 +7,10 @@ use tokio::spawn;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::{transport::Server, Request, Response, Status};
 
-use provider::provider_server::{Provider, ProviderServer};
-use provider::{QueryRequest, QueryResponse, CallRequest, Entry, Nothing, Score};
-
-// TODO: move to lib
-pub mod provider {
-    tonic::include_proto!("provider");
-}
+use ranker_protos::provider::{
+    provider_server::{Provider, ProviderServer},
+    QueryRequest, QueryResponse, CallRequest, Entry, Nothing, Score
+};
 
 #[derive(Debug, Default)]
 pub struct P {}

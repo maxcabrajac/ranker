@@ -1,0 +1,12 @@
+[package]
+name = "ranker_protos"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tonic = "*"
+prost = "0.14"
+tonic-prost = "*"
+
+[build-dependencies]
+tonic-prost-build = "*"

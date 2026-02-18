@@ -10,20 +10,16 @@ use deadpool::managed::{Manager, Pool};
 use futures::future::join_all;
 use nucleo_matcher::Matcher;
 use nucleo_matcher::pattern::{AtomKind, Normalization, Pattern};
-use provider::provider_client::ProviderClient;
-use provider::QueryRequest;
+use ranker_protos::provider::{
+    provider_client::ProviderClient,
+    QueryRequest, Entry, MetaEntry, Score
+};
 use thiserror::Error;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tonic::transport::Channel;
 
-use crate::provider::{Entry, MetaEntry, Score};
-
-
-pub mod provider {
-    tonic::include_proto!("provider");
-}
 
 #[derive(Default)]
 struct SimpleManager<T> {
@@ -63,7 +59,7 @@ enum QueryError {
 struct WithProviderName<Name: Into<String>, T>(Name, T);
 
 impl<Name: Into<String>> From<WithProviderName<Name, Entry>> for MetaEntry {
-    fn from(WithProviderName(name, e): WithProviderName<Name, provider::Entry>) -> Self {
+    fn from(WithProviderName(name, e): WithProviderName<Name, Entry>) -> Self {
         Self {
             title: e.title,
             // TODO: calc score

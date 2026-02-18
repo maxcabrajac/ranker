@@ -680,13 +680,30 @@ dependencies = [
  "deadpool",
  "futures",
  "nucleo-matcher",
- "prost",
+ "ranker_protos",
  "thiserror",
  "tokio",
- "tokio-stream",
+ "tonic",
+]
+
+[[package]]
+name = "ranker_protos"
+version = "0.1.0"
+dependencies = [
+ "prost",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+]
+
+[[package]]
+name = "ranker_provider_test"
+version = "0.1.0"
+dependencies = [
+ "ranker_protos",
+ "tokio",
+ "tokio-stream",
+ "tonic",
 ]
 
 [[package]]
