@@ -18,38 +18,27 @@
 	outputs = { flake-parts, ... } @ inputs: flake-parts.lib.mkFlake { inherit inputs; } {
 			systems = [
 				"x86_64-linux"
-				"aarch64-linux"
-				"x86_64-darwin"
-				"aarch64-darwin"
 			];
 
-			perSystem = { system, pkgs, ... }:
+			perSystem = { system, pkgs, lib, ... }:
 				let
 					cargoNix = inputs.crate2nix.tools.${system}.generatedCargoNix {
-						name = "ranker";
+						name = "cargoNix";
 						src = ./.;
 					};
 
 					builder = pkgs.callPackage "${cargoNix}/default.nix" {
-						buildRustCrateForPkgs = pkgs: pkgs.buildRustCrate.override {
-							defaultCrateOverrides = pkgs.defaultCrateOverrides // {
-								ranker = _: { buildInputs = [ pkgs.protobuf ]; };
-							};
-						};
-					};
-				in rec {
-					checks = {
-						rustnix = builder.rootCrate.build.override {
-							runTests = true;
+						defaultCrateOverrides = pkgs.defaultCrateOverrides // {
+							ranker = _: { buildInputs = [ pkgs.protobuf ]; };
 						};
 					};
 
-					packages = {
-						inherit cargoNix builder;
-						rustnix = builder.rootCrate.build;
-						default = packages.rustnix;
+					binaries = lib.mapAttrs (_: b: b.build) builder.workspaceMembers;
+				in {
+					checks = lib.mapAttrs (_: b: b.override { runTests = true; }) binaries;
 
-						inherit (pkgs) rust-toolchain;
+					packages = binaries // {
+						inherit cargoNix;
 					};
 
  					devShells.default = pkgs.mkShell {

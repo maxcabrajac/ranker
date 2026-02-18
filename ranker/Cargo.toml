@@ -1,0 +1,18 @@
+[package]
+name = "ranker"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tonic = "*"
+prost = "0.14"
+tonic-prost = "*"
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "io-std", "fs"] }
+tokio-stream = "0.1.18"
+thiserror = "2.0.18"
+futures = "0.3.31"
+nucleo-matcher = "0.3.1"
+deadpool = "0.13.0"
+
+[build-dependencies]
+tonic-prost-build = "*"
