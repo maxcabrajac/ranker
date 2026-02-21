@@ -205,14 +205,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     while let Some(line) = rx.recv().await {
         let time = Instant::now();
-        let count = 50;
-        let mut response = Ok(vec![]);
-        for _ in 0..count {
-            response = ranker.query(providers.iter().map(|x| x.as_str()), &line).await;
-        }
+        let response = ranker.query(providers.iter().map(|x| x.as_str()), &line).await;
+        let elapsed = time.elapsed();
         println!("{:#?}", response);
         println!("{:?}", ranker.fuziers.status());
-        println!("{:?}", time.elapsed() / count);
+        println!("{:?}", elapsed);
     }
 
     Ok(())
