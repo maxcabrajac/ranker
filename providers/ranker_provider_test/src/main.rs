@@ -1,7 +1,11 @@
+#![allow(unused)]
+use std::env::VarError;
 use std::path::Path;
 use std::{env, fs};
 
+use thiserror::Error;
 use tokio::io::join;
+use defer_rs::defer;
 use tokio::net::UnixListener;
 use tokio::spawn;
 use tokio_stream::wrappers::UnixListenerStream;
@@ -19,7 +23,7 @@ pub struct P {}
 impl Provider for P {
     async fn query(
         &self,
-        request: Request<QueryRequest>,
+        _request: Request<QueryRequest>,
     ) -> Result<Response<QueryResponse>, Status> {
         let reply = QueryResponse {
             entries: vec![
@@ -42,28 +46,52 @@ impl Provider for P {
 
     async fn call(
         &self,
-        request: Request<CallRequest>,
+        _request: Request<CallRequest>,
     ) -> Result<Response<Nothing>, Status> {
         Ok(Response::new(Nothing{}))
     }
 }
 
 // TODO: move to lib
-async fn run_provider<T: Provider>(name: &str, p: T) -> Result<(), Box<dyn std::error::Error>> {
-    let dir = env::var("XDG_RUNTIME_DIR")?;
-    let path = Path::new(&dir).join(format!("ranker_provider_{name}.sock"));
+#[derive(Debug, Error)]
+enum RunProviderError {
+    #[error("Cannot read env variable: {0}")]
+    ReadVar(#[from] VarError),
+    #[error("Socket already exists. Choose another name for this provider")]
+    SocketAlreadyExists,
+    #[error("Could not use socket path: {0}")]
+    InvalidPath(#[from] std::io::Error),
+    #[error("Error on server: {0}")]
+    ServerError(#[from] tonic::transport::Error),
+}
 
-    let _ = fs::remove_file(&path);
+async fn run_provider<T: Provider>(name: &str, p: T) -> Result<(), RunProviderError> {
+    let dir = env::var("XDG_RUNTIME_DIR")?;
+    let path = Path::new(&dir).join(format!("ranker_provider_{name}"));
+
+    if fs::exists(&path)? {
+        Err(RunProviderError::SocketAlreadyExists)?
+    }
 
     let sock = UnixListener::bind(&path)?;
+    defer!(fs::remove_file(&path););
+
     let stream = UnixListenerStream::new(sock);
 
-    Server::builder()
+    let server = Server::builder()
         .add_service(ProviderServer::new(p))
-        .serve_with_incoming(stream)
-        .await?;
+        .serve_with_incoming(stream);
 
-    let _ = fs::remove_file(&path);
+    let ctrl_c = tokio::signal::ctrl_c();
+
+    tokio::select! {
+        server_result = server => {
+            server_result?
+        }
+        r = ctrl_c => {
+            r?
+        }
+    };
 
     Ok(())
 }
