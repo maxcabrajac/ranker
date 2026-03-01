@@ -1,3 +1,3 @@
 [workspace]
 resolver = "3"
-members = ["providers/*","ranker","ranker_protos"]
+members = ["providers/*","ranker", "ranker_gui","ranker_protos"]

@@ -1,0 +1,12 @@
+[package]
+name = "ranker_gui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+futures-util = "0.3.32"
+gtk4-layer-shell = "0.7.1"
+ranker_protos = { version = "0.1.0", path = "../ranker_protos" }
+relm4 = "0.10.1"
+tokio = { version = "1.50.0", features = ["full"] }
+tonic = "=0.14.3"

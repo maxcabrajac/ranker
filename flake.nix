@@ -44,12 +44,20 @@
  					devShells.default = pkgs.mkShell {
  						nativeBuildInputs = with pkgs; [
  							cargo
+ 							cargo-expand
  							rustc
  							rustfmt
  							clippy
  							rust-analyzer
- 							gdb
+
+							# deps
  							protobuf
+
+							pkg-config
+ 							gtk4
+ 							gtk4-layer-shell
+							# graphene
+							# gdk-pixbuf
  						];
  					};
 				};
