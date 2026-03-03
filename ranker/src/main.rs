@@ -4,21 +4,22 @@ use std::error::Error;
 use std::iter::once;
 use std::marker::PhantomData;
 use std::time::Duration;
-use std::{env, io};
+use std::{env};
 
 use deadpool::managed::{Manager, Pool};
 use futures::future::join_all;
 use nucleo_matcher::Matcher;
 use nucleo_matcher::pattern::{AtomKind, Normalization, Pattern};
+use ranker_protos::provider::{MetaCallRequest, MetaQueryRequest, MetaQueryResponse, Nothing};
+use ranker_protos::provider::meta_server::{Meta, MetaServer};
 use ranker_protos::provider::{
     provider_client::ProviderClient,
-    QueryRequest, Entry, MetaEntry, Score
+    QueryRequest, MetaEntry, Score
 };
+use ranker_protos::run_helper;
 use thiserror::Error;
-use tokio::runtime::Handle;
-use tokio::sync::mpsc;
-use tokio::time::Instant;
-use tonic::transport::Channel;
+use tonic::{Code, Request, Response, Status};
+use tonic::transport::{Channel, Server};
 
 
 #[derive(Default)]
@@ -54,21 +55,6 @@ enum QueryError {
     Connect(#[from] tonic::transport::Error),
     #[error("Failed to query: {0}")]
     Query(#[from] tonic::Status),
-}
-
-struct WithProviderName<Name: Into<String>, T>(Name, T);
-
-impl<Name: Into<String>> From<WithProviderName<Name, Entry>> for MetaEntry {
-    fn from(WithProviderName(name, e): WithProviderName<Name, Entry>) -> Self {
-        Self {
-            title: e.title,
-            // TODO: calc score
-            score: 1,
-            actions: e.actions,
-            decoration: e.decoration,
-            provider: name.into(),
-        }
-    }
 }
 
 impl Ranker {
@@ -117,14 +103,19 @@ impl Ranker {
         self.providers.keys()
     }
 
-    async fn query(&self, providers: impl IntoIterator<Item = &str>, query: &str) -> Result<Vec<MetaEntry>, Box<dyn Error>> {
+    async fn query(
+        &self,
+        providers: impl IntoIterator<Item = impl AsRef<str>>,
+        query: &str,
+        cookie: Option<&str>
+    ) -> Result<Vec<MetaEntry>, Box<dyn Error>> {
         let query_futs = providers.into_iter()
-            .filter_map(|p| self.providers.get(p).map(|c| (p, c)))
+            .filter_map(|p| self.providers.get(p.as_ref()).map(|c| (p, c)))
             .map(|(name, client)| {
                 async move {
                     let response = client.clone().query(QueryRequest {
                         query: query.into(),
-                        cookie: None,
+                        cookie: cookie.map(|x| x.into()),
                     }).await?.into_inner();
 
                     Ok::<_, QueryError>((name, response.entries))
@@ -157,14 +148,18 @@ impl Ranker {
                         .map(|x| x.as_str())
                         .chain(title_as_keyword);
 
-                    let base_score = pattern.match_list(keywords, &mut fuzier).into_iter().map(|(_, v)| v).max().unwrap_or(0);
+                    let base_score = pattern.match_list(keywords, &mut fuzier)
+                        .into_iter()
+                        .map(|(_, v)| v)
+                        .max()
+                        .unwrap_or(0);
 
                     MetaEntry {
                         title: e.title,
                         actions: e.actions,
                         decoration: e.decoration,
-                        provider: name.into(),
-                        score: base_score.into(),
+                        provider: name.as_ref().into(),
+                        score: (params.weight * base_score as i64) + params.offset,
                     }
                 }).collect::<Vec<_>>()
             })
@@ -176,41 +171,42 @@ impl Ranker {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (tx, mut rx) = mpsc::channel::<String>(100);
-    let rt_handle = Handle::current();
+#[tonic::async_trait]
+impl Meta for Ranker {
+    async fn query(&self, request: Request<MetaQueryRequest>) -> Result<Response<MetaQueryResponse>, Status> {
+        let query = request.get_ref();
 
-    // Spawn a blocking thread for stdin
-    std::thread::spawn(move || {
-        let stdin = io::stdin();
-        let mut line_buf = String::new();
-        while stdin.read_line(&mut line_buf).is_ok() {
-            let line = line_buf.trim_end().to_string();
-            line_buf.clear();
-            let sender_clone = tx.clone();
+        let providers: Vec<_> = match query.providers.len() {
+            0 => self.list_providers().collect(),
+            _ => query.providers.iter().collect(),
+        };
 
-            // Send the line to the async runtime
-            rt_handle.spawn(async move {
-                if let Err(e) = sender_clone.send(line).await {
-                    eprintln!("Send error: {:?}", e);
-                }
-            });
+        let entries = self.query(
+            providers,
+            &query.query,
+            query.cookie.as_deref()
+        ).await;
+
+        match entries {
+            Ok(entries) => Ok(Response::new(MetaQueryResponse { entries })),
+            Err(e) => Err(Status::new(Code::Internal, e.to_string())),
         }
-    });
+    }
 
+    async fn call(&self, _request: Request<MetaCallRequest>) -> Result<Response<Nothing>, Status> {
+        // TODO: impl
+        Ok(Response::new(Nothing {}))
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
     let ranker = Ranker::new().await?;
 
-    let providers = ranker.list_providers().collect::<Vec<_>>();
-
-    while let Some(line) = rx.recv().await {
-        let time = Instant::now();
-        let response = ranker.query(providers.iter().map(|x| x.as_str()), &line).await;
-        let elapsed = time.elapsed();
-        println!("{:#?}", response);
-        println!("{:?}", ranker.fuziers.status());
-        println!("{:?}", elapsed);
-    }
+    run_helper(
+        "ranker",
+        Server::builder().add_service(MetaServer::new(ranker))
+    ).await?;
 
     Ok(())
 }
