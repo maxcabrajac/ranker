@@ -5,9 +5,6 @@ edition = "2024"
 
 [dependencies]
 tonic = "*"
-tokio = { version = "1.0", features = ["macros", "rt-multi-thread", "io-std", "fs", "signal"] }
-tokio-stream = "0.1.18"
+tokio = { version = "1.0", features = ["rt-multi-thread"] }
 ranker_protos = { version = "0.1.0", path = "../../ranker_protos" }
-defer-rs = "0.1.0"
-thiserror = "2.0.18"
 freedesktop-desktop-entry = "0.8.1"

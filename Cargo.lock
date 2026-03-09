@@ -834,7 +834,11 @@ dependencies = [
 name = "ranker_protos"
 version = "0.1.0"
 dependencies = [
+ "defer-rs",
  "prost",
+ "thiserror",
+ "tokio",
+ "tokio-stream",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
@@ -844,12 +848,9 @@ dependencies = [
 name = "ranker_provider_desktop_applications"
 version = "0.1.0"
 dependencies = [
- "defer-rs",
  "freedesktop-desktop-entry",
  "ranker_protos",
- "thiserror",
  "tokio",
- "tokio-stream",
  "tonic",
 ]
 

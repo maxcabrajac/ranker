@@ -1,19 +1,8 @@
-#![allow(unused)]
-use std::env::VarError;
 use std::error::Error;
-use std::path::Path;
-use std::{env, fs};
-
-use thiserror::Error;
-use defer_rs::defer;
-use tokio::net::UnixListener;
-use tokio_stream::wrappers::UnixListenerStream;
-use tonic::{transport::Server, Request, Response, Status};
-
-use ranker_protos::provider::{
-    provider_server::{Provider, ProviderServer},
-    QueryRequest, QueryResponse, CallRequest, Nothing,
-};
+use tonic::{Request, Response, Status};
+use ranker_protos::{provider::{
+    CallRequest, Nothing, QueryRequest, QueryResponse, provider_server::Provider
+}, run_provider};
 
 // TODO: move to another crate
 mod swap_cache {
@@ -46,7 +35,6 @@ mod swap_cache {
 use swap_cache::SwapCache;
 
 mod cookie {
-    use std::iter::once;
 
     pub struct Cookie<App: AsRef<str>, Action: AsRef<str>>  {
         pub app: App,
@@ -94,7 +82,7 @@ mod applications {
     use crate::swap_cache::SwapCache;
     use crate::cookie::Cookie;
     use freedesktop_desktop_entry::{
-        DesktopEntry, default_paths, desktop_entries, get_languages_from_env
+        DesktopEntry, desktop_entries, get_languages_from_env
     };
     use ranker_protos::provider::{Action, Decoration, Entry, Score, action::Kind};
 
@@ -220,50 +208,6 @@ impl Provider for P {
     ) -> Result<Response<Nothing>, Status> {
         Ok(Response::new(Nothing{}))
     }
-}
-
-// TODO: move to lib
-#[derive(Debug, Error)]
-enum RunProviderError {
-    #[error("Cannot read env variable: {0}")]
-    ReadVar(#[from] VarError),
-    #[error("Socket already exists. Choose another name for this provider")]
-    SocketAlreadyExists,
-    #[error("Could not use socket path: {0}")]
-    InvalidPath(#[from] std::io::Error),
-    #[error("Error on server: {0}")]
-    ServerError(#[from] tonic::transport::Error),
-}
-
-async fn run_provider<T: Provider>(name: &str, p: T) -> Result<(), RunProviderError> {
-    let dir = env::var("XDG_RUNTIME_DIR")?;
-    let path = Path::new(&dir).join(format!("ranker_provider_{name}"));
-
-    if fs::exists(&path)? {
-        Err(RunProviderError::SocketAlreadyExists)?
-    }
-
-    let sock = UnixListener::bind(&path)?;
-    defer!(fs::remove_file(&path););
-
-    let stream = UnixListenerStream::new(sock);
-
-    let server = Server::builder()
-        .add_service(ProviderServer::new(p))
-        .serve_with_incoming(stream);
-
-    let ctrl_c = tokio::signal::ctrl_c();
-
-    tokio::select! {
-        server_result = server => {
-            server_result?
-        }
-        r = ctrl_c => {
-            r?
-        }
-    };
-
-    Ok(())
 }
 
 #[tokio::main(flavor="current_thread")]

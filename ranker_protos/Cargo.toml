@@ -7,6 +7,10 @@ edition = "2024"
 tonic = "*"
 prost = "0.14"
 tonic-prost = "*"
+tokio-stream = "0.1.18"
+defer-rs = "0.1.0"
+thiserror = "2.0.18"
+tokio = { version = "1.0", features = ["macros", "signal"] }
 
 [build-dependencies]
 tonic-prost-build = "*"
