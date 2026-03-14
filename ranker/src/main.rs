@@ -165,7 +165,7 @@ impl Ranker {
             })
             .collect::<Vec<_>>();
 
-        responses.sort_by_key(|e| e.score);
+        responses.sort_by_key(|e| -e.score);
 
         Ok(responses)
     }
